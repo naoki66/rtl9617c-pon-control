@@ -5,26 +5,10 @@ PKG_VERSION:=0.11.0
 PKG_RELEASE:=23
 PKG_LICENSE:=GPL-2.0-or-later
 
-RTL9617C_CARGO?=$(firstword $(wildcard $(STAGING_DIR_HOSTPKG)/bin/cargo $(STAGING_DIR_HOST)/bin/cargo $(HOME)/.cargo/bin/cargo) $(shell command -v cargo 2>/dev/null))
-RTL9617C_RUSTUP?=$(firstword $(wildcard $(HOME)/.cargo/bin/rustup) $(shell command -v rustup 2>/dev/null))
-RTL9617C_CARGO_HOME?=$(if $(DL_DIR),$(DL_DIR)/cargo,$(HOME)/.cargo)
-RTL9617C_RUST_TARGET?=$(if $(ARCH),$(ARCH),aarch64)-unknown-linux-musl
-RTL9617C_RUST_CPU?=cortex-a53
-RTL9617C_RUSTC_SYSROOT:=$(if $(RTL9617C_CARGO),$(shell "$(dir $(RTL9617C_CARGO))rustc" --print sysroot 2>/dev/null))
-RTL9617C_HAS_TARGET:=$(wildcard $(RTL9617C_RUSTC_SYSROOT)/lib/rustlib/$(RTL9617C_RUST_TARGET))
-
-# Only pull OpenWrt's rust/host build when explicitly requested
-# (RTL9617C_USE_HOST_RUST=1) or when neither a target-ready cargo nor host
-# rustup is available (and CONFIG_USE_RUST_TOOLCHAIN is not selected).
-ifeq ($(RTL9617C_USE_HOST_RUST),1)
-  PKG_BUILD_DEPENDS:=rust/host
-else ifneq ($(RTL9617C_USE_HOST_RUST),0)
-  ifeq ($(RTL9617C_HAS_TARGET)$(RTL9617C_RUSTUP),)
-    ifeq ($(CONFIG_USE_RUST_TOOLCHAIN),)
-      PKG_BUILD_DEPENDS:=rust/host
-    endif
-  endif
-endif
+RUST_PREFER_DYNAMIC:=0
+include $(INCLUDE_DIR)/rust-package.mk
+CARGO_RUSTFLAGS+=-Ctarget-cpu=cortex-a53
+CARGO_HOME:=$(DL_DIR)/cargo
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -46,24 +30,10 @@ endef
 PON_CFLAGS:=-std=gnu11 -Wall -Wextra -Werror -Wshadow -Wformat=2 -Wundef \
 	-Wcast-align -Wstrict-prototypes
 define Build/Compile
-	@test -x "$(RTL9617C_CARGO)" || { \
-		echo "ERROR: Rust cargo not found (checked staging_dir, ~/.cargo/bin, PATH); install rustup + $(RTL9617C_RUST_TARGET) or pass RTL9617C_CARGO=... / RTL9617C_USE_HOST_RUST=1" >&2; \
-		exit 1; \
-	}
-	@if [ ! -d "$$("$(dir $(RTL9617C_CARGO))rustc" --print sysroot 2>/dev/null)/lib/rustlib/$(RTL9617C_RUST_TARGET)" ]; then \
-		if [ -x "$(RTL9617C_RUSTUP)" ]; then \
-			echo "rtl9617c-pon-control: installing Rust target $(RTL9617C_RUST_TARGET) via rustup..." >&2; \
-			"$(RTL9617C_RUSTUP)" target add "$(RTL9617C_RUST_TARGET)" || exit 1; \
-		else \
-			echo "ERROR: Rust stdlib for $(RTL9617C_RUST_TARGET) not found and rustup unavailable; install target or pass RTL9617C_USE_HOST_RUST=1" >&2; \
-			exit 1; \
-		fi; \
-	fi
-	mkdir -p "$(RTL9617C_CARGO_HOME)"
-	cd $(PKG_BUILD_DIR)/omci && CARGO_HOME="$(RTL9617C_CARGO_HOME)" \
-		RUSTC="$(dir $(RTL9617C_CARGO))rustc" \
-		RUSTFLAGS="-C target-cpu=$(RTL9617C_RUST_CPU)" $(RTL9617C_CARGO) build --release --locked \
-		--target $(RTL9617C_RUST_TARGET)
+	cd $(PKG_BUILD_DIR)/omci && \
+		$(CARGO_PKG_VARS) \
+		$(CARGO) build --release --locked --offline \
+		--target $(RUSTC_TARGET_ARCH)
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(PON_CFLAGS) \
 		-DPON_FIRMWARE_VERSION='"$(PKG_VERSION)"' \
 		$(PKG_BUILD_DIR)/pon-oamd.c $(PKG_BUILD_DIR)/pon-oam.c $(PKG_BUILD_DIR)/pon-backend.c \
@@ -77,7 +47,7 @@ define Build/Compile
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(PON_CFLAGS) \
 		-DPON_FIRMWARE_VERSION='"$(PKG_VERSION)"' \
 		$(PKG_BUILD_DIR)/pon-omcid.c $(PKG_BUILD_DIR)/pon-defaults.c $(PKG_BUILD_DIR)/pon-events.c \
-		$(PKG_BUILD_DIR)/omci/target/$(RTL9617C_RUST_TARGET)/release/librtl9617c_omci.a \
+		$(PKG_BUILD_DIR)/omci/target/$(RUSTC_TARGET_ARCH)/release/librtl9617c_omci.a \
 		$(TARGET_LDFLAGS) -luci -lgcc_s -lpthread -lm -ldl -o $(PKG_BUILD_DIR)/pon-omcid
 endef
 
